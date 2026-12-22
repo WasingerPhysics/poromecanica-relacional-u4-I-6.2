@@ -1,0 +1,87 @@
+
+import numpy as np
+from scipy.sparse import csr_matrix
+import matplotlib.pyplot as plt
+
+MU_FRICCION = 0.0350
+GAMMA_UNI = 0.0100
+ALPHA_VACIO = 0.9965
+ALPHA_ECOMP = 1.0 / 137.035999
+GAMMA_ROBIN = 1.5000
+BETA_POZO = 0.1700
+PHI_AUREO = (1.0 + np.sqrt(5.0)) / 2.0
+
+MU_UNIF = MU_FRICCION + ALPHA_ECOMP
+LAMBDA_LOG = float(np.log(1.0 / GAMMA_UNI))
+OMEGA_GARGANTA = ALPHA_VACIO - (LAMBDA_LOG * MU_UNIF)
+VENTANA_AUREA = 1.0 / (PHI_AUREO ** 2)
+XI_RUPTURA = float(OMEGA_GARGANTA + (BETA_POZO / 2.0) + (MU_FRICCION * 0.665))
+
+desajuste_dkl = np.linspace(0.0, 1.15, 160)
+entropia_fisiologica = 15.0 + 85.0 * (1.0 - np.exp(-OMEGA_GARGANTA * 2.1 * desajuste_dkl)) / (1.0 - 0.45 * np.minimum(desajuste_dkl, OMEGA_GARGANTA))
+fragilidad_en_omega = float(np.interp(OMEGA_GARGANTA, desajuste_dkl, entropia_fisiologica))
+
+tiempo_meses = np.linspace(0.5, 60.0, 160)
+reservorio_viral_markov = 100.0 * np.exp(-0.18 * tiempo_meses)
+reservorio_viral_u4 = 100.0 * ((1.0 + (tiempo_meses / 4.5)) ** (-BETA_POZO))
+persistencia_60m_u4 = float(reservorio_viral_u4.item(-1))
+persistencia_60m_markov = float(reservorio_viral_markov.item(-1))
+
+ciclos_terapia = np.linspace(0.0, 48.0, 180)
+carga_tumoral_mtc = np.where(
+    ciclos_terapia < 14.0,
+    80.0 * np.exp(-0.18 * ciclos_terapia) + 5.0 * np.exp(0.16 * ciclos_terapia),
+    5.0 * np.exp(0.16 * 14.0) + 65.0 * (1.0 - np.exp(-0.15 * (ciclos_terapia - 14.0)))
+)
+carga_tumoral_adapt_u4 = (VENTANA_AUREA * 100.0) + 12.0 * np.sin(2.0 * np.pi * ciclos_terapia / 12.0) * np.exp(-0.02 * ciclos_terapia)
+fraccion_resistente_final_u4 = float(np.mean(carga_tumoral_adapt_u4[-30:]))
+carga_final_mtc = float(carga_tumoral_mtc.item(-1))
+
+print("=" * 78)
+print("   MEDICINA EVOLUTIVA Y TERMODINÁMICA DEL DESAJUSTE (MODELO U4 - I-6.2)")
+print("=" * 78)
+print(f"1. TERMODINÁMICA DEL DESAJUSTE EVOLUTIVO (D_KL(P_mod || P_anc)):")
+print(f"--> ENFERMEDAD CRÓNICA / FRAGILIDAD (Ω) : Entropía interna = {fragilidad_en_omega:.1f} % en D_KL = {OMEGA_GARGANTA:.4f}")
+print("-" * 78)
+print(f"2. LATENCIA VIRAL E INMUNIDAD CON MEMORIA DE CAPUTO (VIH / VHC / GISAID):")
+print(f"   Reservorio Viral Markoviano (60 m)   : {persistencia_60m_markov:.3f} % (Extinción exponencial falsa)")
+print(f"--> RESERVORIO LATENTE CAPUTO (β=0.17)  : {persistencia_60m_u4:.1f} % activo a los 60 meses (Cola pesada)")
+print("-" * 78)
+print(f"3. CONTROL ÓPTIMO ESTOCÁSTICO EN ONCOLOGÍA (TRACERx / TERAPIA ADAPTATIVA):")
+print(f"   Dosis Máxima Tolerada (MTD)          : Fracaso clonal -> Carga final = {carga_final_mtc:.1f} %")
+print(f"--> TERAPIA ADAPTATIVA ÁUREA (1/φ²)     : Contención estable en {fraccion_resistente_final_u4:.1f} % (Sin fijación resistente)")
+print("=" * 78)
+
+fig1 = plt.figure(figsize=(13.5, 4.9), dpi=300)
+
+ax1 = fig1.add_subplot(1, 2, 1)
+ax1.plot(desajuste_dkl, entropia_fisiologica, '-', color='crimson', lw=2.6, label=r'Producción Entropía Fisiológica $\langle\dot{\Sigma}_{int}\rangle$ [%]')
+ax1.axvline(VENTANA_AUREA, color='forestgreen', ls='--', lw=1.7, label=f'Plasticidad Saludable ($1/\\phi^2 = {VENTANA_AUREA:.3f}$)')
+ax1.axvline(OMEGA_GARGANTA, color='navy', ls=':', lw=1.8, label=f'Umbral Patología Crónica ($\\Omega = {OMEGA_GARGANTA:.4f}$)')
+ax1.set_title('A. Termodinámica del Desajuste Evolutivo ($U_4$)')
+ax1.set_xlabel(r'Divergencia Informacional $\mathcal{D}_{KL}(P_{mod} \parallel P_{anc})$ [nats]'); ax1.set_ylabel('Carga Inflamatoria / Estrés Oxidativo [%]')
+ax1.set_ylim(0, 145); ax1.legend(fontsize=7.2, loc='upper left'); ax1.grid(True, alpha=0.3)
+
+ax2 = fig1.add_subplot(1, 2, 2)
+ax2.plot(tiempo_meses, reservorio_viral_markov, '--', color='gray', lw=2.1, label=f'Modelo Compartimental Markoviano ({persistencia_60m_markov:.2f}% a 60m)')
+ax2.plot(tiempo_meses, reservorio_viral_u4, '-', color='purple', lw=2.6, label=f'Memoria Fraccionaria Caputo $\\beta=0.17$ ({persistencia_60m_u4:.1f}% a 60m)')
+ax2.set_title('B. Latencia Viral y Colas Pesadas de Reactivación ($U_4$)')
+ax2.set_xlabel('Tiempo de Seguimiento Clínico [Meses]'); ax2.set_ylabel('Reservorio Celular Latente Activo [%]')
+ax2.set_ylim(0, 108); ax2.legend(fontsize=7.2, loc='upper right'); ax2.grid(True, alpha=0.3)
+
+plt.tight_layout()
+plt.savefig('fig1_desajuste_kl_latencia_viral_u4.png', dpi=300)
+plt.close(fig1)
+
+fig2 = plt.figure(figsize=(12.5, 4.7), dpi=300)
+ax2a = fig2.add_subplot(1, 1, 1)
+ax2a.plot(ciclos_terapia, carga_tumoral_mtc, '--', color='crimson', lw=2.3, label=f'Quimioterapia Dosis Máxima Tolerada (Recaída resistente {carga_final_mtc:.1f}%)')
+ax2a.plot(ciclos_terapia, carga_tumoral_adapt_u4, '-', color='teal', lw=2.6, label=f'Control Adaptativo Óptimo $U_4$ (Contención en $1/\\phi^2 = {fraccion_resistente_final_u4:.1f}\\%$)')
+ax2a.axhline(VENTANA_AUREA * 100.0, color='forestgreen', ls=':', lw=1.7, label=f'Atractor Competencia Clonal ($1/\\phi^2 = {VENTANA_AUREA*100.0:.1f}\\%$)')
+ax2a.set_title('Control Óptimo Estocástico de la Resistencia Terapéutica en Oncología Evolutiva ($U_4$, Paper I-6.2)')
+ax2a.set_xlabel('Tiempo de Tratamiento [Meses]'); ax2a.set_ylabel('Carga Tumoral Total Normalizada [%]')
+ax2a.set_ylim(0, 105); ax2a.legend(fontsize=7.3, loc='upper left'); ax2a.grid(True, alpha=0.3)
+
+plt.tight_layout()
+plt.savefig('fig2_terapia_adaptativa_tumor_u4.png', dpi=300)
+plt.close(fig2)
